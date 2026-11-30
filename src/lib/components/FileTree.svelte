@@ -617,6 +617,9 @@
         if (row?.node.kind === "dir") {
           if (!row.expanded) vault.toggle(row.node.path, true);
           else if (rows[cur + 1]?.node.parent === row.node.path) select(cur + 1);
+        } else if (row && !e.repeat) {
+          // Opens the file as a click does: the keyboard stays in the tree.
+          openFile(row.node.path, false);
         }
         break;
       case "ArrowLeft":
