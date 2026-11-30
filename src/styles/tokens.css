@@ -107,6 +107,7 @@
   --fs-ui: 13px;                /* sidebar, menus, modals */
   --fs-tree-folder: 14px;       /* sidebar folder names */
   --fs-ui-small: 12px;
+  --fs-title: 26px;             /* the app's name on the Welcome screen */
   --lh-ui: 1.4;
 
   /* ── Flow spacing: gaps BETWEEN adjacent blocks ──────────────

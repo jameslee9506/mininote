@@ -1,31 +1,33 @@
 <script lang="ts">
-  // No vault open (VAULT-01/02/05): one open-folder icon button and the names of the
-  // recent vaults below it. A full path shows only to tell same-named vaults apart.
+  // No vault open (VAULT-01/02/05): the app's name and version, an open-folder and a settings
+  // button, and the recent vaults below, each a name and the folder it is in. A vault leaves
+  // the list one at a time, from its context menu; nothing clears the whole list.
   // The update button, when there is one, sits in the top-right corner (§6.7).
+  import { isTauri } from "@tauri-apps/api/core";
+  import { homeDir } from "@tauri-apps/api/path";
   import Icon from "./Icon.svelte";
   import UpdateButton from "./UpdateButton.svelte";
   import { forgetVault, openFolderDialog, openVault, unavailableVaults } from "../appCommands";
   import { t } from "../i18n";
   import { settings } from "../state/settings.svelte";
   import { ui } from "../state/ui.svelte";
-  import { key, nfc } from "../utils/path";
-  import { isMac } from "../utils/platform";
+  import { updater } from "../state/updater.svelte";
+  import { isMac, isWindows } from "../utils/platform";
+  import { vaultLabel } from "../utils/vaultLabel";
 
-  /** Last component of an absolute OS path: "/a/b" → "b", "C:\\x\\y\\" → "y". */
-  function folderName(root: string): string {
-    const parts = root.split(/[\\/]+/).filter((part) => part !== "");
-    return nfc(parts.length > 0 ? parts[parts.length - 1] : root);
+  /** The home folder to write "~" for; undefined until known, so no location changes as it arrives. */
+  const asksHome = !isWindows && isTauri();
+  let home = $state<string | null | undefined>(asksHome ? undefined : null);
+  if (asksHome) {
+    homeDir().then(
+      (dir) => (home = dir),
+      () => (home = null),
+    );
   }
 
-  const recent = $derived.by(() => {
-    const roots = settings.values.recentVaults;
-    const names = roots.map(folderName);
-    return roots.map((root, i) => ({
-      root,
-      name: names[i],
-      ambiguous: names.filter((n) => key(n) === key(names[i])).length > 1,
-    }));
-  });
+  const recent = $derived(
+    settings.values.recentVaults.map((root) => ({ root, ...vaultLabel(root, home ?? null) })),
+  );
 
   let busy = false;
 
@@ -55,12 +57,24 @@
     <UpdateButton />
   </div>
   <div class="content">
-    <button type="button" class="icon-btn" aria-label={t("openFolder")} onclick={() => once(openFolderDialog)}>
-      <Icon name="folder" />
-    </button>
+    <div class="heading">
+      <h1 class="title">{t("appName")}</h1>
+      {#if updater.current}<span class="version">{t("appVersion", { version: updater.current })}</span>{/if}
+    </div>
+    <div class="actions">
+      <button type="button" class="action" onclick={() => once(openFolderDialog)}>
+        <Icon name="folder" />
+        {t("openFolder")}
+      </button>
+      <button type="button" class="action" onclick={() => ui.openModal("settings")}>
+        <Icon name="settings" />
+        {t("settings")}
+      </button>
+    </div>
     {#if recent.length > 0}
-      <ul class="recent">
-        {#each recent as { root, name, ambiguous } (root)}
+      <p class="caption" id="welcome-recent">{t("recentVaults")}</p>
+      <ul class="recent" aria-labelledby="welcome-recent">
+        {#each recent as { root, name, location } (root)}
           <li>
             <button
               type="button"
@@ -70,7 +84,10 @@
               oncontextmenu={(e) => showVaultMenu(e, root)}
             >
               <span class="name">{name}</span>
-              {#if ambiguous}<span class="path">{nfc(root)}</span>{/if}
+              {#if location && home !== undefined}
+                <!-- Cut from the left, so the folder nearest the vault stays. -->
+                <span class="location"><bdi dir="ltr">{location}</bdi></span>
+              {/if}
             </button>
           </li>
         {/each}
@@ -109,20 +126,75 @@
   .content {
     display: flex;
     flex-direction: column;
-    align-items: center;
-    gap: 24px;
     width: 100%;
-    max-width: 360px;
+    max-width: 560px;
     max-height: 100%;
   }
 
-  .recent {
+  .heading {
     display: flex;
-    flex-direction: column;
-    gap: 2px;
-    width: 100%;
-    min-height: 0;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .title {
     margin: 0;
+    font-size: var(--fs-title);
+    font-weight: 600;
+    line-height: var(--lh-heading);
+    letter-spacing: -0.01em;
+    color: var(--c-text-strong);
+  }
+
+  .version {
+    font-size: var(--fs-ui-small);
+    font-variant-numeric: tabular-nums;
+    color: var(--c-text-faint);
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 16px;
+  }
+
+  .action {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    padding: 0 14px 0 12px;
+    border: 1px solid var(--c-border-strong);
+    border-radius: var(--radius-m);
+    font-size: var(--fs-ui);
+    font-weight: 500;
+    color: var(--c-text);
+    transition: background-color var(--dur-fast);
+  }
+
+  .action :global(.icon) {
+    color: var(--c-text-muted);
+  }
+
+  .action:hover {
+    background: var(--c-bg-hover);
+  }
+
+  .action:active {
+    background: var(--c-bg-active);
+  }
+
+  .caption {
+    margin: 32px 0 4px;
+    font-size: var(--fs-ui);
+    color: var(--c-text-muted);
+  }
+
+  /* Rows reach 8px past the column, so their names start where the title does. */
+  .recent {
+    min-height: 0;
+    margin: 0 -8px;
     padding: 0;
     overflow-y: auto;
     list-style: none;
@@ -130,12 +202,13 @@
 
   .vault {
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 2px;
+    align-items: center;
+    gap: 12px;
     width: 100%;
-    padding: 6px 10px;
+    height: var(--row-h);
+    padding: 0 8px;
     border-radius: var(--radius-s);
+    font-size: var(--fs-ui);
     text-align: left;
     transition: background-color var(--dur-fast);
   }
@@ -149,26 +222,31 @@
   }
 
   .name,
-  .path {
-    max-width: 100%;
+  .location {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   .name {
-    font-size: var(--fs-ui);
-    color: var(--c-text);
+    flex: 0 1 auto;
+    max-width: 60%;
+    font-weight: 500;
+    color: var(--c-text-strong);
   }
 
-  .path {
-    font-size: var(--fs-ui-small);
+  /* Right-to-left only to put the ellipsis on the left; the <bdi> keeps the path's own order. */
+  .location {
+    flex: 1 1 0;
+    min-width: 0;
+    direction: rtl;
+    text-align: left;
     color: var(--c-text-muted);
   }
 
   /* Missing or unreadable this session (VAULT-02): still clickable to retry. */
   .unavailable .name,
-  .unavailable .path {
+  .unavailable .location {
     color: var(--c-text-faint);
   }
 </style>

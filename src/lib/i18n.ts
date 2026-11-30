@@ -10,6 +10,8 @@ const en = {
   newFolderName: "New folder",
   openFolder: "Open folder",
   openAnotherFolder: "Open another folder",
+  recentVaults: "Recent",
+  appVersion: "v{version}",
   newWindow: "New window",
 
   newNote: "New note",
