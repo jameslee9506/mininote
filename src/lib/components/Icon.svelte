@@ -37,7 +37,8 @@
     | "outline"
     | "arrow-up"
     | "arrow-down"
-    | "clock";
+    | "clock"
+    | "history";
 </script>
 
 <script lang="ts">
@@ -181,6 +182,11 @@
     <!-- A clock face: the notes changed last. -->
     <circle cx="8" cy="8" r="5.75" />
     <path d="M8 4.75V8l2.25 1.5" />
+  {:else if name === "history"}
+    <!-- The reset arrow around a clock's hands: the file's earlier versions (NAV-11). -->
+    <path d="M2.5 8a5.5 5.5 0 1 0 5.5-5.5 6 6 0 0 0-4.12 1.68L2.5 5.5" />
+    <path d="M2.5 2.5v3h3" />
+    <path d="M8 5.25V8l1.75 1.25" />
   {/if}
 </svg>
 

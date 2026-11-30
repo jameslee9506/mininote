@@ -14,6 +14,7 @@ use tauri::{AppHandle, Emitter, EventTarget, Manager, WebviewWindow};
 
 use crate::error::{AppError, AppResult, ErrorKind};
 use crate::fs_ops::{LinkTargets, SelfWrites};
+use crate::git::Memo;
 use crate::trashcan::TrashRecords;
 use crate::{store, watcher, windows};
 
@@ -54,6 +55,8 @@ pub struct VaultState {
     links: Mutex<Arc<LinkTargets>>,
     /// The entries `path_trash` put in the trash, for `path_restore` (TREE-21).
     trashed: Mutex<TrashRecords>,
+    /// The file history `git_history` gave out last, for `git_diff` (NAV-11).
+    history: Mutex<Memo>,
     /// Bumped by every search (and vault switch); a running search stops when it changes.
     pub search_gen: AtomicU64,
     /// Serializes this window's `vault_open` and `vault_close` calls.
@@ -69,6 +72,7 @@ impl VaultState {
             registry: Mutex::new(SelfWrites::default()),
             links: Mutex::new(Arc::default()),
             trashed: Mutex::new(TrashRecords::default()),
+            history: Mutex::new(Memo::default()),
             search_gen: AtomicU64::new(0),
             open_lock: Mutex::new(()),
         }
@@ -165,6 +169,11 @@ impl VaultState {
         lock(&self.trashed)
     }
 
+    /// The file history this window was given last (lock it briefly; never across git).
+    pub fn history(&self) -> MutexGuard<'_, Memo> {
+        lock(&self.history)
+    }
+
     /// The open vault folder, if any.
     pub fn root_path(&self) -> Option<PathBuf> {
         let root = self.root.read().unwrap_or_else(PoisonError::into_inner);
@@ -172,8 +181,8 @@ impl VaultState {
     }
 
     /// Makes `root` the active vault (`None`: no vault) under `epoch`: clears the
-    /// registry, the links and the trash records, cancels running searches and
-    /// hands back the previous watcher for the caller to drop.
+    /// registry, the links, the trash records and the file history, cancels running
+    /// searches and hands back the previous watcher for the caller to drop.
     fn activate(&self, root: Option<Root>, epoch: u64) -> Option<watcher::VaultWatcher> {
         let mut slot = lock(&self.watcher);
         {
@@ -184,6 +193,7 @@ impl VaultState {
         self.registry().clear();
         *lock(&self.links) = Arc::default();
         self.trashed().clear();
+        self.history().clear();
         self.search_gen.fetch_add(1, Ordering::SeqCst);
         slot.take()
     }

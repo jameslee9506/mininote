@@ -11,6 +11,7 @@ import { t } from "./i18n";
 import { appExitReady, appQuit, vaultForget, windowNew } from "./ipc/commands";
 import { commands, type Command } from "./state/commands.svelte";
 import { editor } from "./state/editor.svelte";
+import { fileHistory } from "./state/fileHistory.svelte";
 import { canDiscardNewNote, type NewNoteSnapshot } from "./state/newNote";
 import { fresh } from "./state/newNote.svelte";
 import { settings } from "./state/settings.svelte";
@@ -460,6 +461,16 @@ export function registerAppCommands(): void {
         clearOverlays();
         editor.toggleViewMode();
       }),
+    },
+    {
+      // NAV-11: also the strip's button, there while git tracks the open file.
+      id: "file-history",
+      label: "cmdFileHistory",
+      when: () => hasFile() && (fileHistory.available || fileHistory.path !== null),
+      run: () => {
+        clearOverlays();
+        fileHistory.toggle(editor.path);
+      },
     },
     {
       id: "toggle-sidebar",

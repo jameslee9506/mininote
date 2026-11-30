@@ -12,6 +12,8 @@ import type {
   Baseline,
   CliStatus,
   FileContent,
+  GitHistory,
+  GitPatch,
   IpcErrorKind,
   IpcErrorPayload,
   ListResult,
@@ -214,6 +216,24 @@ export async function binaryRead(path: VaultPath, at?: number): Promise<Uint8Arr
  */
 export const searchText = (query: string, caseSensitive: boolean, limit: number) =>
   scoped<SearchResponse>("search_text", { query, caseSensitive, limit });
+
+/**
+ * Whether git tracks the file, so that it has a history to show (NAV-11). False outside a
+ * git working tree, where git is missing, and whenever git fails.
+ */
+export const gitTracked = (path: VaultPath) => scoped<boolean>("git_tracked", { path });
+
+/**
+ * The commits that changed the file, the newest first and across its renames, and whether it
+ * has changes not committed yet. The backend keeps the list for `gitDiff`.
+ */
+export const gitHistory = (path: VaultPath) => scoped<GitHistory>("git_history", { path });
+
+/**
+ * The file's patch in the commit `oid` of the history read last for it, or with null its
+ * changes not committed yet. Rejects with "not_found" when that history is of another file.
+ */
+export const gitDiff = (path: VaultPath, oid: string | null) => scoped<GitPatch>("git_diff", { path, oid });
 
 /** Stores unsaved text for `path` in the app-data folder (one copy per note, newest wins). */
 export const recoveryWrite = (path: VaultPath, content: string, baseline: Baseline | null, at?: number) =>

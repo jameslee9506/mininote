@@ -2,8 +2,9 @@
  * Shared design tokens for the desktop interface.
  * Monotone: every color is a gray, except the syntax colors of the code view
  * (--c-syn-*), the folders of the "color" icon set (--c-icon-folder-tint), the
- * reason a name was refused, under the inline title (--c-error), and the find
- * matches of a document (--c-find*, --c-pdf-match*).
+ * reason a name was refused, under the inline title (--c-error), the find
+ * matches of a document (--c-find*, --c-pdf-match*), and the lines a commit added
+ * and removed, in the file history (--c-diff-*).
  * The --c-pdf-* colors are drawn on a PDF's pages and have one value: a page is
  * paper in either theme (DESIGN §7).
  * Components must use these variables only.
@@ -36,6 +37,10 @@
   --c-selection: rgba(0, 0, 0, 0.1);
   --c-find: rgba(255, 225, 0, 0.65);          /* every find match: a highlighter's yellow */
   --c-find-current: rgba(255, 125, 0, 0.65);  /* the match shown: its orange */
+  --c-diff-add: rgba(46, 160, 67, 0.1);       /* a line a commit added (the file history) */
+  --c-diff-add-word: rgba(46, 160, 67, 0.24); /* what changed inside it */
+  --c-diff-del: rgba(220, 60, 50, 0.08);      /* a line it removed */
+  --c-diff-del-word: rgba(220, 60, 50, 0.2);
   --c-caret: #111111;
   --c-focus: rgba(0, 0, 0, 0.3);
   --c-scrollbar: rgba(0, 0, 0, 0.14);
@@ -148,6 +153,9 @@
   --pdf-panel-width: 168px;     /* the thumbnail and outline panel */
   --pdf-thumb-width: 108px;     /* one thumbnail */
 
+  /* ── File history ───────────────────────────────────────────── */
+  --history-width: 272px;       /* the list of commits, at the right */
+
   /* ── Layout ───────────────────────────────────────────────── */
   --sidebar-width: 248px;       /* settings.sidebarWidth */
   --header-h: 40px;             /* sidebar header + main top strip (macOS traffic lights live here) */
@@ -201,6 +209,10 @@
   --c-selection: rgba(255, 255, 255, 0.13);
   --c-find: rgba(255, 225, 0, 0.3);
   --c-find-current: rgba(255, 125, 0, 0.48);
+  --c-diff-add: rgba(63, 185, 80, 0.12);
+  --c-diff-add-word: rgba(63, 185, 80, 0.3);
+  --c-diff-del: rgba(248, 81, 73, 0.11);
+  --c-diff-del-word: rgba(248, 81, 73, 0.28);
   --c-caret: #f0f0f0;
   --c-focus: rgba(255, 255, 255, 0.32);
   --c-scrollbar: rgba(255, 255, 255, 0.14);
@@ -246,6 +258,10 @@
     --c-selection: rgba(255, 255, 255, 0.13);
     --c-find: rgba(255, 225, 0, 0.3);
     --c-find-current: rgba(255, 125, 0, 0.48);
+    --c-diff-add: rgba(63, 185, 80, 0.12);
+    --c-diff-add-word: rgba(63, 185, 80, 0.3);
+    --c-diff-del: rgba(248, 81, 73, 0.11);
+    --c-diff-del-word: rgba(248, 81, 73, 0.28);
     --c-caret: #f0f0f0;
     --c-focus: rgba(255, 255, 255, 0.32);
     --c-scrollbar: rgba(255, 255, 255, 0.14);

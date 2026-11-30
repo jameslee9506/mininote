@@ -4,6 +4,7 @@
 mod cli;
 mod error;
 mod fs_ops;
+mod git;
 mod headless;
 mod search;
 mod store;
@@ -113,6 +114,9 @@ pub fn run() {
             fs_ops::path_reveal,
             fs_ops::binary_write,
             fs_ops::binary_read,
+            git::git_tracked,
+            git::git_history,
+            git::git_diff,
             search::search_text,
             store::recovery_write,
             store::recovery_get,

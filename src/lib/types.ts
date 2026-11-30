@@ -259,6 +259,40 @@ export interface WindowStartup {
  */
 export type CliStatus = boolean | null;
 
+/** One commit of a file's history in git (`git_history`, NAV-11). */
+export interface GitCommit {
+  /** The commit's full id. */
+  oid: string;
+  author: string;
+  /** When the commit was authored, in ms since the Unix epoch. */
+  time: number;
+  /** The first line of its message. */
+  subject: string;
+  /** The file's path in the commit, from the repository's top folder, "/"-separated. */
+  path: string;
+  /** Where a rename or a copy took the file from, written as `path` is; null otherwise. */
+  oldPath: string | null;
+  /** What the commit did to the file: "A" added, "M" changed, "D" deleted, "R" renamed, "C" copied, "T" changed its type. */
+  status: string;
+}
+
+/** The commits that changed a file, across its renames (`git_history`, NAV-11). */
+export interface GitHistory {
+  /** The newest first, 1000 at most. */
+  commits: GitCommit[];
+  /** More commits changed the file than `commits` holds. */
+  truncated: boolean;
+  /** The file differs from its last commit: it has changes not committed yet. */
+  changed: boolean;
+}
+
+/** A file's changes in one commit, or not committed yet: a unified diff as git writes it (`git_diff`). */
+export interface GitPatch {
+  text: string;
+  /** The patch was cut short, at a line's end (over 1 MB). */
+  truncated: boolean;
+}
+
 /** Error object every rejected `invoke` carries (serialized by Rust). */
 export type IpcErrorKind =
   | "no_vault"

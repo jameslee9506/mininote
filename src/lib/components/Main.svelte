@@ -1,6 +1,8 @@
 <script lang="ts">
   import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { untrack } from "svelte";
   import Editor from "./Editor.svelte";
+  import FileHistory from "./FileHistory.svelte";
   import Icon from "./Icon.svelte";
   import ImageView from "./ImageView.svelte";
   import InlineTitle from "./InlineTitle.svelte";
@@ -11,6 +13,7 @@
   import UpdateButton from "./UpdateButton.svelte";
   import { t } from "../i18n";
   import { editor } from "../state/editor.svelte";
+  import { fileHistory } from "../state/fileHistory.svelte";
   import { settings } from "../state/settings.svelte";
   import { ui } from "../state/ui.svelte";
   import type { VaultPath } from "../types";
@@ -99,6 +102,51 @@
     uncheck();
   }
 
+  // ── The file history (NAV-11) ────────────────────────────────
+
+  /** The history of the open file stands over the document. */
+  const historyOpen = $derived(fileHistory.path !== null);
+  /** The changes of the history are scrolled down: the strip shows its line for them. */
+  let historyScrolled = $state(false);
+
+  function trackHistoryScroll(scroller: HTMLElement) {
+    const update = () => {
+      historyScrolled = scroller.scrollTop > 0;
+    };
+    update();
+    scroller.addEventListener("scroll", update);
+    return () => {
+      scroller.removeEventListener("scroll", update);
+      historyScrolled = false;
+    };
+  }
+
+  // The button shows while git tracks the open note or code file; a virtual note has no file yet.
+  $effect(() => {
+    const path = isText && !editor.virtual ? editor.path : null;
+    untrack(() => fileHistory.check(path));
+  });
+
+  // The history belongs to the file it was opened for, in the view it was opened from.
+  $effect(() => {
+    const open = fileHistory.path;
+    if (open !== null && (open !== editor.path || !isText)) untrack(() => fileHistory.close());
+  });
+  $effect(() => {
+    void editor.viewMode;
+    untrack(() => fileHistory.close());
+  });
+
+  // A commit made in another app shows when the window comes forward.
+  $effect(() => {
+    const onFocus = () => fileHistory.recheck();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      fileHistory.close();
+    };
+  });
+
   // macOS: with the sidebar hidden, the traffic lights sit over this strip, so it keeps their
   // area free, except in full screen where they are gone (NAV-04).
   let fullscreen = $state(false);
@@ -139,7 +187,12 @@
 </script>
 
 <div class="main">
-  <header class="strip" class:scrolled class:inset={reserveTrafficLights} data-tauri-drag-region={isMac ? "deep" : undefined}>
+  <header
+    class="strip"
+    class:scrolled={historyOpen ? historyScrolled : scrolled}
+    class:inset={reserveTrafficLights}
+    data-tauri-drag-region={isMac ? "deep" : undefined}
+  >
     <!-- Always here: the sidebar header holds only its four icons (NAV-04), so the mouse hides it from this strip too. -->
     <button type="button" class="icon-btn" aria-label={t("ariaToggleSidebar")} onclick={() => ui.toggleSidebar()}>
       <Icon name="sidebar" />
@@ -168,6 +221,19 @@
       </span>
     {/if}
     <UpdateButton />
+    {#if isText && (fileHistory.available || historyOpen)}
+      <!-- As the copy button, it leaves the keyboard where it is until the history takes it. -->
+      <button
+        type="button"
+        class="icon-btn"
+        aria-label={t("ariaHistory")}
+        aria-pressed={historyOpen}
+        onmousedown={(e) => e.preventDefault()}
+        onclick={() => fileHistory.toggle(editor.path)}
+      >
+        <Icon name="history" />
+      </button>
+    {/if}
     {#if isText}
       <!-- mousedown is cancelled so the keyboard and the selection stay where they are, in the text. -->
       <button
@@ -207,6 +273,7 @@
     bind:this={docScrollEl}
     {@attach pdfPath === null ? trackScroll : undefined}
     onmousedown={onDocMouseDown}
+    onfocusin={() => fileHistory.close()}
   >
     <div class="doc-column" class:code={isCode}>
       {#if settings.values.inlineTitle}
@@ -229,10 +296,15 @@
       {/if}
     </div>
   </div>
+  <!-- Over the document, which stays as it was: anything that gives it the keyboard closes the history. -->
+  {#if historyOpen}
+    <FileHistory trackScroll={trackHistoryScroll} />
+  {/if}
 </div>
 
 <style>
   .main {
+    position: relative;
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -251,6 +323,11 @@
 
   .strip.scrolled {
     box-shadow: inset 0 -1px var(--c-border);
+  }
+
+  /* The history's toggle, while the history shows (as the sidebar's recent-list toggle). */
+  .strip .icon-btn[aria-pressed="true"] {
+    color: var(--c-text);
   }
 
   /* Room for the macOS traffic lights while the sidebar (their usual home) is hidden. */
