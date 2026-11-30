@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { StepHistory } from "./fileSteps";
+import { batchOf, StepHistory } from "./fileSteps";
 
 describe("StepHistory", () => {
   it("undoes newest first and redoes what was undone", () => {
@@ -54,5 +54,15 @@ describe("StepHistory", () => {
     h.record(4);
     h.clear();
     expect(h.canUndo).toBe(false);
+  });
+});
+
+describe("batchOf", () => {
+  it("takes back the parts of one operation newest first, in one step", () => {
+    const a = { do: "move", from: "x/a.md", to: "a.md" } as const;
+    const b = { do: "move", from: "x/b.md", to: "b.md" } as const;
+    expect(batchOf([a, b])).toEqual({ do: "batch", steps: [b, a] });
+    expect(batchOf([a])).toBe(a);
+    expect(batchOf([])).toBeNull();
   });
 });

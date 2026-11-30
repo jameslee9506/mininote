@@ -34,7 +34,7 @@ import { basename, dirname, isSameOrAncestor, join, key, nfc, normalizeRel, reba
 import { copyName, fileKindOf, pastedImageName, titleOf, uniqueName, validateName } from "../utils/names";
 import { within } from "./autosave";
 import { editor, SWITCH_FLUSH_MS } from "./editor.svelte";
-import { StepHistory, type FileStep, type StepKind } from "./fileSteps";
+import { batchOf, StepHistory, type FileStep, type StepKind } from "./fileSteps";
 import { recentNotes, unlisted, withSave, type SavedTimes } from "./recent";
 import { settings } from "./settings.svelte";
 import { noteTargetPath } from "./targets";
@@ -55,6 +55,9 @@ const NAME_ATTEMPTS = 20;
 const RECENT_LIMIT = 50;
 
 type Timer = ReturnType<typeof setTimeout>;
+
+/** No rows selected besides `selected` (TREE-22). */
+const NONE: ReadonlySet<VaultPath> = new Set();
 
 /** What a delete took away, for the step that brings it back (TREE-21). */
 interface Removed {
@@ -114,8 +117,48 @@ class VaultStore {
 
   /** Expanded folder paths (persisted per vault in the session). */
   expanded = new SvelteSet<VaultPath>();
-  /** Tree selection (file or folder) — independent from the open note. */
-  selected = $state<VaultPath | null>(null);
+  /**
+   * Tree selection (file or folder), independent from the open note: the row the keyboard is
+   * on. Setting it selects that row alone, and a Shift range starts there (TREE-22).
+   */
+  get selected(): VaultPath | null {
+    return this.#selected;
+  }
+
+  set selected(path: VaultPath | null) {
+    this.#selected = path;
+    this.#others = NONE;
+    this.#anchor = path;
+  }
+
+  #selected = $state<VaultPath | null>(null);
+  /** While several rows are selected (TREE-22): all of them, `selected` among them, in one folder. Else empty. */
+  #others = $state.raw<ReadonlySet<VaultPath>>(NONE);
+  /** Where a Shift range starts: the row clicked last without Shift. */
+  #anchor: VaultPath | null = null;
+
+  /** Every selected row: `selected`, or the rows selected with it (TREE-22). */
+  get selection(): readonly VaultPath[] {
+    if (this.#others.size > 0) return [...this.#others];
+    return this.#selected === null ? [] : [this.#selected];
+  }
+
+  get anchor(): VaultPath | null {
+    return this.#anchor;
+  }
+
+  isSelected = (path: VaultPath): boolean => this.#selected === path || this.#others.has(path);
+
+  /**
+   * Selects the entries `paths` of one folder, the keyboard on `focus`, and keeps `anchor` where
+   * the next Shift range starts (TREE-22). The caller keeps them in one folder.
+   */
+  selectRows = (paths: readonly VaultPath[], focus: VaultPath, anchor: VaultPath = focus): void => {
+    const all = new Set(paths).add(focus);
+    this.#selected = focus;
+    this.#others = all.size > 1 ? all : NONE;
+    this.#anchor = anchor;
+  };
   /** Path whose tree row is in inline-rename mode. */
   renaming = $state<VaultPath | null>(null);
   /**
@@ -320,6 +363,14 @@ class VaultStore {
   move = (path: VaultPath, destDir: VaultPath): Promise<VaultPath | null> => untrack(() => this.#move(path, destDir));
 
   /**
+   * Moves the entries `paths` of one folder into `destDir` together (TREE-22), as `move` moves
+   * one: nothing moves when a name is taken there, a failure stops the rest, and one undo takes
+   * back what moved. What moved stays selected where it went. Returns the paths it has now.
+   */
+  moveAll = (paths: readonly VaultPath[], destDir: VaultPath): Promise<VaultPath[]> =>
+    untrack(() => this.#moveAll(paths, destDir));
+
+  /**
    * Copies the file `path` into folder `destDir` ("" = root) under a free name: its own, or
    * "name 1", "name 2"… where that is taken (TREE-19). An open note is flushed first, so the
    * copy holds its latest text. Selects and reveals the copy and returns its path; toasts and
@@ -339,6 +390,13 @@ class VaultStore {
    */
   remove = (path: VaultPath, opts?: { guard?: () => boolean; record?: boolean }): Promise<boolean> =>
     untrack(() => this.#remove(path, opts));
+
+  /**
+   * Deletes the selected entries `paths` together (TREE-22), as `remove` deletes one, with one
+   * question for all of them where one would be asked, and one undo that brings them all back.
+   * Returns true when any was deleted.
+   */
+  removeAll = (paths: readonly VaultPath[]): Promise<boolean> => untrack(() => this.#removeAll(paths));
 
   /**
    * Lets go of a note that was created a moment ago and never typed in (TREE-04): the editor
@@ -653,6 +711,10 @@ class VaultStore {
     if (this.selected !== null && !this.nodes.has(this.selected)) {
       this.#lostSelection = this.selected;
       this.selected = null;
+    }
+    if ([...this.#others].some((p) => !this.nodes.has(p))) {
+      const kept = [...this.#others].filter((p) => this.nodes.has(p));
+      this.#others = kept.length > 1 ? new Set(kept) : NONE;
     }
     if (this.renaming !== null && !this.nodes.has(this.renaming)) this.renaming = null;
     const draft = this.creating;
@@ -1018,6 +1080,43 @@ class VaultStore {
     return actual;
   }
 
+  async #moveAll(paths: readonly VaultPath[], destDir: VaultPath): Promise<VaultPath[]> {
+    if (paths.length === 1) {
+      const actual = await this.#move(paths[0], destDir);
+      return actual === null ? [] : [actual];
+    }
+    const info = this.info;
+    if (!info || paths.length === 0) return [];
+    if (destDir !== "" && this.nodes.get(destDir)?.kind !== "dir") return [];
+    for (const path of paths) {
+      if (path === "" || !this.nodes.has(path)) return [];
+      if (dirname(path) === destDir || isSameOrAncestor(path, destDir)) return [];
+    }
+    const taken = this.#siblingKeys(destDir);
+    if (paths.some((p) => taken.has(key(basename(p))) || editor.unsavedAt(join(destDir, basename(p)), p))) {
+      ui.notify(t("errNameExists"));
+      return [];
+    }
+    const focus = this.#selected;
+    const moved: VaultPath[] = [];
+    const inverses: FileStep[] = [];
+    for (const path of paths) {
+      const actual = await this.#movePath(path, join(destDir, basename(path)), "errMove", info);
+      if (this.info !== info) return moved;
+      if (actual === null) break; // a toast said why; what moved stays moved, and undo takes it back
+      moved.push(actual);
+      inverses.push({ do: "move", from: actual, to: path });
+    }
+    const step = batchOf(inverses);
+    if (step !== null) this.#steps.record(step);
+    // What did not move is no longer in the folder of what did.
+    if (moved.length > 0) {
+      const at = focus === null ? -1 : paths.indexOf(focus);
+      this.selectRows(moved, moved[at >= 0 && at < moved.length ? at : moved.length - 1]);
+    }
+    return moved;
+  }
+
   async #copyInto(path: VaultPath, destDir: VaultPath): Promise<VaultPath | null> {
     // Everything stays in `info`, the vault the copy started in (PLAT-08), as in #movePath.
     const info = this.info;
@@ -1119,6 +1218,29 @@ class VaultStore {
     // TREE-21: what went to the trash can come back. A permanent delete cannot.
     if (gone.ticket !== null && opts.record !== false) this.#steps.record({ do: "restore", path, ...gone, ticket: gone.ticket });
     return true;
+  }
+
+  async #removeAll(paths: readonly VaultPath[]): Promise<boolean> {
+    if (paths.length === 1) return this.#remove(paths[0]);
+    const info = this.info;
+    const targets = paths.filter((p) => p !== "" && this.nodes.has(p));
+    if (!info || targets.length === 0) return false;
+    // One question for all of them, where one would ask: a folder always, a file with the setting (TREE-08).
+    if (settings.values.confirmDelete || targets.some((p) => this.nodes.get(p)?.kind === "dir")) {
+      if (!(await ui.confirm(t("confirmDeleteItems", { count: targets.length }))) || this.info !== info) return false;
+    }
+    let deleted = false;
+    const inverses: FileStep[] = [];
+    for (const path of targets) {
+      const gone = await this.#takeAway(path, info, { permanently: true });
+      if (this.info !== info) return deleted;
+      if (gone === null) break; // refused or failed, which a toast or a question has said
+      deleted = true;
+      if (gone.ticket !== null) inverses.push({ do: "restore", path, ...gone, ticket: gone.ticket });
+    }
+    const step = batchOf(inverses);
+    if (step !== null) this.#steps.record(step);
+    return deleted;
   }
 
   /**
@@ -1308,6 +1430,25 @@ class VaultStore {
         }
         return { do: "trash", path: actual };
       }
+      case "batch": {
+        // The parts in order. One that cannot be done ends it, and what was done is what the next step takes back.
+        const inverses: FileStep[] = [];
+        for (const part of step.steps) {
+          const inverse = await this.#perform(part, info);
+          if (this.info !== info) return null;
+          if (inverse === "kept" && inverses.length === 0) return "kept";
+          if (inverse === "kept" || inverse === null) break;
+          inverses.push(inverse);
+        }
+        // The entries it put in place are selected together, as they were (TREE-22).
+        const placed = inverses
+          .map((s) => (s.do === "move" ? s.from : s.do === "trash" ? s.path : null))
+          .filter((p): p is VaultPath => p !== null && this.nodes.has(p));
+        if (placed.length > 1 && placed.every((p) => dirname(p) === dirname(placed[0]))) {
+          this.selectRows(placed, placed[placed.length - 1], placed[0]);
+        }
+        return batchOf(inverses);
+      }
     }
   }
 
@@ -1390,9 +1531,16 @@ class VaultStore {
       for (const [, q] of moved) this.expanded.add(q);
       this.#persistExpanded();
     }
-    if (this.selected !== null) {
-      const q = rebase(this.selected, from, to);
-      if (q !== null) this.selected = q;
+    // The rows selected together stay selected together (TREE-22), wherever they went.
+    if (this.#selected !== null) {
+      const q = rebase(this.#selected, from, to);
+      if (q !== null) this.#selected = q;
+      if (this.#others.size > 0) {
+        const next = new Set<VaultPath>();
+        for (const p of this.#others) next.add(rebase(p, from, to) ?? p);
+        this.#others = next;
+      }
+      if (this.#anchor !== null) this.#anchor = rebase(this.#anchor, from, to) ?? this.#anchor;
     } else if (this.#lostSelection !== null) {
       // The listing already dropped the selection because its old path vanished.
       const q = rebase(this.#lostSelection, from, to);

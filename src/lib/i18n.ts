@@ -30,6 +30,7 @@ const en = {
 
   confirmDelete: "Delete “{name}”?",
   confirmDeleteFolder: "Delete “{name}” and everything in it?",
+  confirmDeleteItems: "Delete these {count} items?",
   confirmDeletePermanently: "Couldn’t move “{name}” to the trash. Delete it permanently?",
 
   errNameExists: "That name is already taken.",

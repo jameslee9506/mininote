@@ -19,7 +19,10 @@
     top: number;
     setsize: number;
     posinset: number;
+    /** One of the selected rows (TREE-22). */
     selected: boolean;
+    /** The selected row the keyboard is on (the tree's aria-activedescendant): it carries the focus ring. */
+    active?: boolean;
     /** This file is open in the editor. */
     open: boolean;
     /** The note's unsaved changes are stuck for over 2 s (SAVE-09): lighter title. */
@@ -45,6 +48,7 @@
     setsize,
     posinset,
     selected,
+    active = false,
     open,
     stuck,
     renaming,
@@ -261,6 +265,7 @@
   class:folder={node.kind === "dir"}
   class:muted={node.fileKind === "image" || node.fileKind === "other"}
   class:selected
+  class:active
   class:open
   class:stuck
   class:drop-target={dropTarget}

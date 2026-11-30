@@ -16,7 +16,15 @@ export type FileStep =
    * Bring the entry of `ticket` back from the trash to `path`: a delete, taken back. `shown` is
    * the file the delete closed, and `expanded` the folders it collapsed, both put back with it.
    */
-  | { do: "restore"; path: VaultPath; ticket: number; shown: VaultPath | null; expanded: readonly VaultPath[] };
+  | { do: "restore"; path: VaultPath; ticket: number; shown: VaultPath | null; expanded: readonly VaultPath[] }
+  /** Perform `steps` in this order: one operation on several entries (TREE-22), taken back at once. */
+  | { do: "batch"; steps: readonly FileStep[] };
+
+/** One step for the steps that take back the parts of one operation, performed newest first. */
+export function batchOf(inverses: readonly FileStep[]): FileStep | null {
+  if (inverses.length === 0) return null;
+  return inverses.length === 1 ? inverses[0] : { do: "batch", steps: [...inverses].reverse() };
+}
 
 export type StepKind = "undo" | "redo";
 

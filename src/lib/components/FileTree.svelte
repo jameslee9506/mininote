@@ -78,14 +78,16 @@
 </script>
 
 <script lang="ts">
-  // The vault tree (ARCHITECTURE §9, TREE-03/06/08–11/13): a virtualized flat list
-  // of vault.rows with keyboard navigation, context menus and drag-to-move.
+  // The vault tree (ARCHITECTURE §9, TREE-03/06/08–11/13/22): a virtualized flat list
+  // of vault.rows with keyboard navigation, context menus, drag-to-move and a selection
+  // of several rows of one folder.
   import { untrack } from "svelte";
   import TreeRow from "./TreeRow.svelte";
   import { fileStepKey, newFolder, newNote, openVault, runFileStep } from "../appCommands";
   import { vault, type TreeRow as RowData } from "../state/vault.svelte";
   import { editor } from "../state/editor.svelte";
   import { fresh } from "../state/newNote.svelte";
+  import { siblingRange, siblingStep } from "../state/treeSelection";
   import { ui, type MenuEntry } from "../state/ui.svelte";
   import { t } from "../i18n";
   import { isMac, revealLabelKey } from "../utils/platform";
@@ -94,7 +96,7 @@
 
   const uid = $props.id();
 
-  /** Drag data type carrying the dragged VaultPath (TREE-10). */
+  /** Drag data type carrying the dragged VaultPaths, one per line (TREE-10). */
   const DRAG_TYPE = "application/x-mininote-path";
   const OVERSCAN = 6;
   const PAD_TOP = 4;
@@ -111,8 +113,11 @@
   let scrollTop = $state(0);
   let viewportH = $state(0);
 
-  /** Path being dragged (its row stays rendered and dimmed). */
-  let dragSource = $state<VaultPath | null>(null);
+  /**
+   * The rows being dragged, dimmed, and the one the drag started on, which stays rendered: its
+   * dragend must still bubble here.
+   */
+  let drag = $state.raw<{ origin: VaultPath; paths: ReadonlySet<VaultPath> } | null>(null);
   /** Folder that would receive the drop ("" = root), or null when dropping is refused. */
   let dropDir = $state<VaultPath | null>(null);
 
@@ -187,13 +192,13 @@
 
   /**
    * Rendered row indices: the scroll window plus pinned rows that must stay in the
-   * DOM — the selection (aria-activedescendant), the rename input and the drag
-   * source (its dragend event must still bubble here).
+   * DOM — the selected row (aria-activedescendant), the rename input and the row
+   * a drag started on (its dragend event must still bubble here).
    */
   const visible = $derived.by(() => {
     const picked = new Set<number>();
     for (let i = first; i < last; i++) picked.add(i);
-    for (const p of [vault.selected, vault.renaming, dragSource]) {
+    for (const p of [vault.selected, vault.renaming, drag?.origin ?? null]) {
       const i = p === null ? undefined : indexOf.get(p);
       if (i !== undefined) picked.add(i);
     }
@@ -409,14 +414,15 @@
     if (vault.selected !== null && indexOf.has(vault.selected)) startRename(vault.selected);
   }
 
-  function remove(path: VaultPath): void {
+  /** Deletes `paths`: one row, or the rows selected together (TREE-22). */
+  function remove(paths: readonly VaultPath[]): void {
     // A tree that had the keyboard keeps it (TREE-11): a confirmation dialog hands focus back
     // when it closes, and the note shown in place of a deleted open one does not take it. So
     // only focus that went nowhere comes back here; focus moved elsewhere during the trash and
     // re-list stays there, and an input in the tree keeps it.
     const el = scroller;
     safely(
-      vault.remove(path).then(() => {
+      vault.removeAll(paths).then(() => {
         if (!el?.isConnected) return;
         const now = document.activeElement;
         if (now === null || now === document.body) el.focus({ preventScroll: true });
@@ -495,6 +501,10 @@
    *
    * A folder opens or closes only on a click that finds it selected (TREE-03): the click that
    * selects it leaves it as it is, so choosing a folder never hides or shows its rows.
+   *
+   * With Shift, the click selects the rows of one folder from the anchor to its row; with ⌘
+   * (Ctrl elsewhere), it adds its row to the selection or takes it out (TREE-22). Neither opens
+   * anything.
    */
   function onclick(e: MouseEvent): void {
     const node = nodeAt(e.target);
@@ -502,10 +512,55 @@
     if (node && fresh.holds(node.path)) return;
     if (document.activeElement !== scroller) scroller?.focus({ preventScroll: true });
     if (!node) return;
-    const wasSelected = vault.selected === node.path;
+    if (e.shiftKey) {
+      selectRange(node.path);
+      return;
+    }
+    if (isMac ? e.metaKey : e.ctrlKey) {
+      toggleRow(node.path);
+      return;
+    }
+    const wasSelected = vault.selected === node.path && vault.selection.length === 1;
     vault.selected = node.path;
     if (node.kind === "dir" && !wasSelected) return;
     activate(node, false);
+  }
+
+  // ── Several rows (TREE-22) ───────────────────────────────────
+
+  /** Selects the rows of one folder from the anchor to `path`; a row of another folder, alone. */
+  function selectRange(path: VaultPath): void {
+    const anchor = vault.anchor;
+    const range = anchor === null ? null : siblingRange(rows, indexOf, anchor, path);
+    if (anchor === null || range === null) vault.selected = path;
+    else vault.selectRows(range, path, anchor);
+  }
+
+  /** Adds `path` to the selection or takes it out; a row of another folder starts a new one. */
+  function toggleRow(path: VaultPath): void {
+    const current = vault.selection;
+    if (current.length === 0 || dirname(current[0]) !== dirname(path)) {
+      vault.selected = path;
+    } else if (!current.includes(path)) {
+      vault.selectRows([...current, path], path);
+    } else {
+      const rest = current.filter((p) => p !== path);
+      const focus = vault.selected !== null && vault.selected !== path ? vault.selected : rest.at(-1);
+      if (focus === undefined) vault.selected = null;
+      else vault.selectRows(rest, focus);
+    }
+  }
+
+  /** Shift+↑/↓: the keyboard goes to the next row of its folder, and the range follows it. */
+  function extendSelection(dir: 1 | -1): void {
+    const next = selectedIndex < 0 ? null : siblingStep(rows, selectedIndex, dir);
+    if (next === null) return;
+    selectRange(rows[next].node.path);
+    scrollToIndex(next, "nearest");
+  }
+
+  function inRowOrder(paths: readonly VaultPath[]): VaultPath[] {
+    return [...paths].sort((a, b) => (indexOf.get(a) ?? 0) - (indexOf.get(b) ?? 0));
   }
 
   function fileMenu(node: TreeNode): MenuEntry[] {
@@ -515,7 +570,7 @@
       { label: t(revealLabelKey()), run: () => safely(vault.revealInOs(path)) },
       copyMenu(path),
       { separator: true },
-      { label: t("delete"), run: () => remove(path) },
+      { label: t("delete"), run: () => remove([path]) },
     ];
   }
 
@@ -556,6 +611,12 @@
       ui.showMenu(e.clientX, e.clientY, blankMenu());
       return;
     }
+    // The menu of one of several selected rows is theirs: it deletes them all (TREE-22).
+    const several = vault.selection;
+    if (several.length > 1 && vault.isSelected(node.path)) {
+      ui.showMenu(e.clientX, e.clientY, [{ label: t("delete"), run: () => remove(several) }]);
+      return;
+    }
     vault.selected = node.path;
     ui.showMenu(e.clientX, e.clientY, node.kind === "dir" ? folderMenu(node) : fileMenu(node));
   }
@@ -585,6 +646,7 @@
       return;
     }
     const plain = !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
+    const shiftOnly = e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey;
     const cmdOnly = isMac && e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey;
     const n = rows.length;
     const cur = selectedIndex;
@@ -597,10 +659,18 @@
           if (row && !e.repeat) activate(row.node, true);
           break;
         }
+        if (shiftOnly) {
+          extendSelection(1);
+          break;
+        }
         if (!plain || n === 0) return;
         select(cur < 0 ? startIndex(0) : Math.min(cur + 1, n - 1));
         break;
       case "ArrowUp":
+        if (shiftOnly) {
+          extendSelection(-1);
+          break;
+        }
         if (!plain || n === 0) return;
         select(cur < 0 ? startIndex(n - 1) : Math.max(cur - 1, 0));
         break;
@@ -638,12 +708,12 @@
         break;
       case "Delete":
         if (!plain) return;
-        if (row && !e.repeat) remove(row.node.path);
+        if (row && !e.repeat) remove(vault.selection);
         break;
       case "Backspace":
         // ⌘⌫ on macOS; a bare Backspace never deletes (TREE-08).
         if (!cmdOnly) return;
-        if (row && !e.repeat) remove(row.node.path);
+        if (row && !e.repeat) remove(vault.selection);
         break;
       case "Escape":
         if (!plain) return;
@@ -665,7 +735,7 @@
   let lastDragOver = 0;
 
   function isTreeDrag(e: DragEvent): boolean {
-    return dragSource !== null && (e.dataTransfer?.types.includes(DRAG_TYPE) ?? false);
+    return drag !== null && (e.dataTransfer?.types.includes(DRAG_TYPE) ?? false);
   }
 
   /** The folder a drop here lands in: a folder row, a file's folder, or the root for blank space. */
@@ -676,9 +746,10 @@
     return { dir: node.path, collapsed: vault.expanded.has(node.path) ? null : node.path };
   }
 
-  /** Dropping onto itself, into a descendant or into its current folder does nothing. */
-  function canDrop(src: VaultPath, dir: VaultPath): boolean {
-    return src !== "" && dir !== src && !isAncestor(src, dir) && dir !== dirname(src);
+  /** Dropping a row onto itself, into a descendant or into its current folder does nothing. */
+  function canDrop(paths: Iterable<VaultPath>, dir: VaultPath): boolean {
+    for (const src of paths) if (src === "" || dir === src || isAncestor(src, dir) || dir === dirname(src)) return false;
+    return true;
   }
 
   function hoverExpand(path: VaultPath | null): void {
@@ -688,7 +759,7 @@
     if (path === null) return;
     hoverTimer = setTimeout(() => {
       hoverTimer = undefined;
-      if (dragSource !== null) vault.toggle(path, true);
+      if (drag !== null) vault.toggle(path, true);
     }, HOVER_EXPAND_MS);
   }
 
@@ -725,7 +796,7 @@
   }
 
   function endDrag(): void {
-    dragSource = null;
+    drag = null;
     clearDropFeedback();
   }
 
@@ -736,23 +807,29 @@
       e.preventDefault();
       return;
     }
-    dt.setData(DRAG_TYPE, node.path);
+    // A selected row takes the rows selected with it (TREE-22); any other row goes alone.
+    const paths = vault.isSelected(node.path) ? inRowOrder(vault.selection) : [node.path];
+    dt.setData(DRAG_TYPE, paths.join("\n"));
     // Dropped into the editor (or any text field), a note, an image or a PDF becomes a wikilink;
     // code and other files have no link that would resolve (TREE-16).
-    if (node.fileKind === "note" || node.fileKind === "image" || node.fileKind === "pdf") {
-      dt.setData("text/plain", `[[${vault.linkTextFor(node.path)}]]`);
-    }
+    const links = paths
+      .filter((p) => {
+        const kind = vault.node(p)?.fileKind;
+        return kind === "note" || kind === "image" || kind === "pdf";
+      })
+      .map((p) => `[[${vault.linkTextFor(p)}]]`);
+    if (links.length > 0) dt.setData("text/plain", links.join(" "));
     dt.effectAllowed = "all";
-    dragSource = node.path;
+    drag = { origin: node.path, paths: new Set(paths) };
   }
 
   /** dragenter and dragover: only our own drags are accepted; OS file drops pass through. */
   function ondragover(e: DragEvent): void {
-    if (!isTreeDrag(e) || dragSource === null) return;
+    if (!isTreeDrag(e) || drag === null) return;
     lastDragOver = performance.now();
     autoScroll(e.clientY);
     const { dir, collapsed } = dropTargetAt(e);
-    const ok = canDrop(dragSource, dir);
+    const ok = canDrop(drag.paths, dir);
     hoverExpand(ok ? collapsed : null);
     dropDir = ok ? dir : null;
     if (!ok || !e.dataTransfer) return;
@@ -761,7 +838,7 @@
   }
 
   function ondragleave(e: DragEvent): void {
-    if (dragSource === null || !scroller) return;
+    if (drag === null || !scroller) return;
     // Leave events also fire between child rows, and virtualized rows can vanish under
     // the pointer (so enter/leave counts drift): decide by the pointer position instead.
     const r = scroller.getBoundingClientRect();
@@ -770,17 +847,17 @@
   }
 
   function ondrop(e: DragEvent): void {
-    if (!isTreeDrag(e)) return;
+    if (!isTreeDrag(e) || drag === null) return;
     e.preventDefault();
-    const src = e.dataTransfer?.getData(DRAG_TYPE) || dragSource;
+    const paths = [...drag.paths];
     const { dir } = dropTargetAt(e);
     endDrag();
-    if (!src || !canDrop(src, dir)) return;
+    if (!canDrop(paths, dir)) return;
     // The keyboard is the tree's after a move, as after any click in it (TREE-11): undo takes the move back.
     if (document.activeElement !== scroller && vault.renaming === null && vault.creating === null) {
       scroller?.focus({ preventScroll: true });
     }
-    safely(vault.move(src, dir));
+    safely(vault.moveAll(paths, dir));
   }
 </script>
 
@@ -791,6 +868,7 @@
   class:no-active={activeId === undefined}
   class:drop-root={dropDir === ""}
   role="tree"
+  aria-multiselectable="true"
   tabindex="0"
   aria-label={t("ariaFiles")}
   aria-activedescendant={activeId}
@@ -833,13 +911,14 @@
         top={rowTop(i)}
         setsize={vault.node(row.node.parent)?.children?.length ?? 1}
         posinset={posinset[i]}
-        selected={vault.selected === path}
+        selected={vault.isSelected(path)}
+        active={vault.selected === path}
         open={editor.path === path}
         stuck={editor.stuck.has(path)}
         renaming={vault.renaming === path}
         stem={hasStem(i)}
         dropTarget={dropDir === path}
-        dragging={dragSource === path}
+        dragging={drag?.paths.has(path) ?? false}
         {onrenameend}
       />
     {/each}
@@ -854,7 +933,7 @@
     overflow-y: auto;
   }
 
-  /* The focused row carries the ring; the container shows it only with nothing selected. */
+  /* The row the keyboard is on carries the ring; the container shows it only with nothing selected. */
   .tree:focus-visible {
     outline: none;
   }
@@ -864,7 +943,7 @@
     outline-offset: -1px;
   }
 
-  .tree:focus-visible :global([role="treeitem"][aria-selected="true"]) {
+  .tree:focus-visible :global([role="treeitem"].active) {
     outline: 1px solid var(--c-focus);
     outline-offset: -1px;
   }
