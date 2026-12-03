@@ -16,7 +16,7 @@ use crate::error::{AppError, AppResult, ErrorKind};
 use crate::fs_ops::{LinkTargets, SelfWrites};
 use crate::git::Memo;
 use crate::trashcan::TrashRecords;
-use crate::{store, watcher, windows};
+use crate::{apptrash, store, watcher, windows};
 
 /// Event name; mirrors `EVENT_VAULT_FORGOTTEN` in src/lib/ipc/events.ts.
 const EVENT_VAULT_FORGOTTEN: &str = "vault:forgotten";
@@ -512,7 +512,8 @@ fn canonical_root(path: &str) -> AppResult<PathBuf> {
 /// Opens a folder as the calling window's vault (ARCHITECTURE §5): canonicalize,
 /// require a readable directory, take it unless another window has it (that window
 /// comes forward and this fails with `exists`), bump the epoch, allow the asset
-/// scope, restart the watcher, prune old recovery copies.
+/// scope, restart the watcher, prune old recovery copies and what the app's trash
+/// kept for 30 days.
 #[tauri::command]
 pub async fn vault_open(window: WebviewWindow, path: String) -> AppResult<VaultInfo> {
     let app = window.app_handle().clone();
@@ -656,6 +657,14 @@ fn open(app: &AppHandle, label: &str, state: &VaultState, path: &str) -> AppResu
     }
 
     store::prune_recovery(app, &root);
+    // TREE-23: a folder can take long to delete, so off this call.
+    let trash_root = root.clone();
+    let spawned = std::thread::Builder::new()
+        .name("mininote-trash-purge".into())
+        .spawn(move || apptrash::purge(&trash_root));
+    if let Err(e) = spawned {
+        log::warn!("trash purge thread: {e}");
+    }
     Ok(VaultInfo {
         root: root_str,
         name,

@@ -1,6 +1,7 @@
 //! Mininote's Tauri backend: plugins, commands, the macOS menu, the windows and the
 //! exit-flush protocol (ARCHITECTURE §6.6).
 
+mod apptrash;
 mod cli;
 mod error;
 mod fs_ops;
@@ -109,6 +110,9 @@ pub fn run() {
             fs_ops::path_rename,
             fs_ops::path_trash,
             fs_ops::path_restore,
+            fs_ops::trash_list,
+            fs_ops::trash_restore,
+            fs_ops::trash_delete,
             fs_ops::path_delete,
             fs_ops::path_exists,
             fs_ops::path_reveal,

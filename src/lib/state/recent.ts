@@ -66,3 +66,15 @@ export function timeStyle(mtime: number, today: number): TimeStyle {
   if (startOfDay(mtime) === today) return "time";
   return new Date(mtime).getFullYear() === new Date(today).getFullYear() ? "day" : "date";
 }
+
+/** The system's short forms of each style: a time of day, a day of this year, a date of another year. */
+const FORMATS: Record<TimeStyle, Intl.DateTimeFormat> = {
+  time: new Intl.DateTimeFormat(undefined, { timeStyle: "short" }),
+  day: new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }),
+  date: new Intl.DateTimeFormat(undefined, { dateStyle: "short" }),
+};
+
+/** `ms` as a list shows it, with `today` the midnight that began the current day (NAV-10, TREE-23). */
+export function listTime(ms: number, today: number): string {
+  return FORMATS[timeStyle(ms, today)].format(ms);
+}

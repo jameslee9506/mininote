@@ -64,6 +64,11 @@ class UiStore {
    * toggle. It lasts while the window does, and is not kept between runs.
    */
   recentShown = $state(false);
+  /**
+   * The sidebar lists the app's trash where the file tree stands (TREE-23): the trash row above
+   * its footer. Like the recent list it lasts while the window does; the two never show at once.
+   */
+  trashShown = $state(false);
 
   /** Focus requests: components watch these counters and focus themselves when they change. */
   searchFocusTick = $state(0);
@@ -74,6 +79,12 @@ class UiStore {
   /** A softer request than `treeFocusTick`: only a tree that is on screen takes the keyboard, and not from a field of the sidebar or an overlay. */
   treeRestTick = $state(0);
   recentFocusTick = $state(0);
+  trashFocusTick = $state(0);
+
+  /** The trash stands where the file tree does: asked for, while the app's trash is on (TREE-23). */
+  get trashOpen(): boolean {
+    return this.trashShown && settings.values.appTrash;
+  }
 
   /** The sidebar shows search results instead of the file tree or the recent list. */
   get searching(): boolean {
@@ -130,10 +141,11 @@ class UiStore {
     this.searchFocusTick++;
   };
 
-  /** Shows the file tree: the search field is cleared and the recent list closed, so both give way to it. */
+  /** Shows the file tree: the search field is cleared and the recent list and the trash closed, so all give way to it. */
   showFiles = (): void => {
     this.searchQuery = "";
     this.recentShown = false;
+    this.trashShown = false;
   };
 
   /**
@@ -142,6 +154,14 @@ class UiStore {
    */
   toggleRecent = (): void => {
     this.recentShown = !this.recentShown;
+    this.trashShown = false;
+    this.focusList();
+  };
+
+  /** The trash row (TREE-23): the app's trash takes the file tree's place, or gives it back, as `toggleRecent`. */
+  toggleTrash = (): void => {
+    this.trashShown = !this.trashShown;
+    this.recentShown = false;
     this.focusList();
   };
 
@@ -165,18 +185,20 @@ class UiStore {
   };
 
   /**
-   * Gives the keyboard to the list under the search field, the file tree or the recent list
-   * (NAV-10), whichever the sidebar has there. The search field is cleared, so its results
-   * give way to that list.
+   * Gives the keyboard to the list under the search field, the file tree, the recent list
+   * (NAV-10) or the trash (TREE-23), whichever the sidebar has there. The search field is
+   * cleared, so its results give way to that list.
    */
   focusList = (): void => {
-    if (!this.recentShown) {
+    const trash = this.trashOpen;
+    if (!this.recentShown && !trash) {
       this.focusTree();
       return;
     }
     if (!settings.values.sidebarVisible) settings.update({ sidebarVisible: true });
     this.searchQuery = "";
-    this.recentFocusTick++;
+    if (trash) this.trashFocusTick++;
+    else this.recentFocusTick++;
   };
 
   /**

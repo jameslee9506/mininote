@@ -484,6 +484,7 @@
           </div>
         {/if}
 
+        {@render toggle("trash", t("appTrashSetting"), v.appTrash, (on) => settings.update({ appTrash: on }))}
         {@render toggle("confirm", t("confirmDeleteSetting"), v.confirmDelete, (on) => settings.update({ confirmDelete: on }))}
 
         {#if command !== null}

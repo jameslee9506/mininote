@@ -199,6 +199,11 @@ export interface Settings {
   attachmentFolder: string;
   /** Ask before moving files/folders to the trash. */
   confirmDelete: boolean;
+  /**
+   * Deletes keep what they take in the app's trash, in the vault, for 30 days, and the sidebar
+   * shows it (TREE-23). Off, they go to the system's trash. Default true.
+   */
+  appTrash: boolean;
   /** Window layout: each window keeps its own, and the last one changed is what new windows start with. */
   sidebarVisible: boolean;
   sidebarWidth: number;
@@ -291,6 +296,17 @@ export interface GitPatch {
   text: string;
   /** The patch was cut short, at a line's end (over 1 MB). */
   truncated: boolean;
+}
+
+/** An entry of the app's trash (`trash_list`, TREE-23). */
+export interface TrashItem {
+  /** What names the entry in the trash: never a path. */
+  id: string;
+  /** The vault path it had when it was deleted. */
+  path: VaultPath;
+  /** When it was deleted, in ms since the Unix epoch. It is deleted for good 30 days later. */
+  deletedAt: number;
+  kind: EntryKind;
 }
 
 /** Error object every rejected `invoke` carries (serialized by Rust). */

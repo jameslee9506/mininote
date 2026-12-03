@@ -10,7 +10,7 @@
   // tree's (`vault.selected`): the row of the open note is the selected one in either list.
   import { editor } from "../state/editor.svelte";
   import { fresh } from "../state/newNote.svelte";
-  import { startOfDay, timeStyle } from "../state/recent";
+  import { listTime, startOfDay } from "../state/recent";
   import { ui } from "../state/ui.svelte";
   import { vault } from "../state/vault.svelte";
   import type { VaultPath } from "../types";
@@ -19,13 +19,6 @@
   import { isComposing } from "../utils/platform";
 
   const uid = $props.id();
-
-  /** The system's short forms: a time of day, a day of this year, a date of another year. */
-  const FORMATS = {
-    time: new Intl.DateTimeFormat(undefined, { timeStyle: "short" }),
-    day: new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }),
-    date: new Intl.DateTimeFormat(undefined, { dateStyle: "short" }),
-  };
 
   let list: HTMLDivElement | undefined = $state();
   /** Midnight of the current day: a note changed before it shows its date. */
@@ -183,7 +176,7 @@
     >
       <span class="name">{r.node.title}</span>
       {#if folder}<span class="folder">{folder}</span>{/if}
-      <span class="time">{FORMATS[timeStyle(r.mtime, today)].format(r.mtime)}</span>
+      <span class="time">{listTime(r.mtime, today)}</span>
     </div>
   {/each}
 </div>

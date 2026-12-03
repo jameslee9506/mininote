@@ -232,7 +232,9 @@ static SUBS: &[Sub] = &[
         args: "<path>",
         takes: (1, 1),
         about: "Move a file or a folder to the trash",
-        more: "Moves a file, or a folder with all it holds, to the system's trash.",
+        more: "Moves a file, or a folder with all it holds, to the trash: the app's own,\n\
+               which keeps it in the vault for 30 days, or the system's where the app's\n\
+               trash is turned off in the settings.",
         options: &[switch("--permanent", "Delete it for good instead")],
         in_vault: true,
     },
@@ -557,7 +559,10 @@ fn execute(sub: &'static Sub, words: &[String], env: &mut Env) -> Result<Done, F
         Verb::Edit => edit(&state, &root()?, &args),
         Verb::Mkdir => mkdir(&state, &root()?, &args),
         Verb::Mv => mv(&state, &root()?, &args),
-        Verb::Rm => rm(&root()?, &args),
+        Verb::Rm => {
+            let app_trash = env.config.as_deref().is_none_or(store::app_trash);
+            rm(&root()?, &args, app_trash)
+        }
         Verb::Search => find(&root()?, &args),
     }
 }
@@ -1123,13 +1128,15 @@ fn mv(state: &VaultState, root: &Path, args: &Args) -> Result<Done, Failure> {
     Ok(quiet(json!({ "from": from, "to": to })))
 }
 
-/// `mininote rm`: into the trash as `path_trash` does it, or gone for good as
-/// `path_delete` does it.
-fn rm(root: &Path, args: &Args) -> Result<Done, Failure> {
+/// `mininote rm`: into the trash as `path_trash` does it, the app's when
+/// `app_trash` (the setting), or gone for good as `path_delete` does it.
+fn rm(root: &Path, args: &Args, app_trash: bool) -> Result<Done, Failure> {
     let rel = entry_path(&args.rest[0])?;
     let permanent = args.has("--permanent");
     if permanent {
         fs_ops::delete_entry(root, &rel)?;
+    } else if app_trash {
+        fs_ops::keep_entry(root, &rel)?;
     } else {
         fs_ops::trash_entry(root, &rel)?;
     }
@@ -1420,6 +1427,11 @@ mod tests {
         ok(&["rm", "log/moved.md", "--permanent"], None);
         ok(&["rm", "empty/", "--permanent"], None);
         assert_eq!(ok(&["ls", "log"], None), "log/day.md\n");
+        // Without settings the app's trash is on: the note waits in the vault, which lists it no more.
+        ok(&["rm", "log/day.md"], None);
+        assert_eq!(ok(&["ls", "log"], None), "");
+        assert!(!ok(&["ls", "-R"], None).contains(".mininote"));
+        assert_eq!(crate::apptrash::list(&root).unwrap()[0].path, "log/day.md");
         fs::remove_dir_all(&root).unwrap();
     }
 }

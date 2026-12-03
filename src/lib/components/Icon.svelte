@@ -38,7 +38,8 @@
     | "arrow-up"
     | "arrow-down"
     | "clock"
-    | "history";
+    | "history"
+    | "trash";
 </script>
 
 <script lang="ts">
@@ -187,6 +188,12 @@
     <path d="M2.5 8a5.5 5.5 0 1 0 5.5-5.5 6 6 0 0 0-4.12 1.68L2.5 5.5" />
     <path d="M2.5 2.5v3h3" />
     <path d="M8 5.25V8l1.75 1.25" />
+  {:else if name === "trash"}
+    <!-- A bin with its lid and handle: the app's trash (TREE-23). -->
+    <path d="M2.5 4.25h11" />
+    <path d="M6 4.25V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.25" />
+    <path d="m3.75 4.25.65 8.4A1.5 1.5 0 0 0 5.9 14h4.2a1.5 1.5 0 0 0 1.5-1.35l.65-8.4" />
+    <path d="M6.75 7v4M9.25 7v4" />
   {/if}
 </svg>
 

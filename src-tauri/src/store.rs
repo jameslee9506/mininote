@@ -102,11 +102,23 @@ pub struct KnownVaults {
 /// settings, or none that can be read. For the subcommands of `mininote`
 /// (PLAT-15), which only ever read the settings: the app alone writes them.
 pub fn known_vaults(config_dir: &Path) -> KnownVaults {
-    fs::read(config_dir.join(SETTINGS_FILE))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+    settings_doc(config_dir)
         .map(|doc| vaults_in(&doc))
         .unwrap_or_default()
+}
+
+/// Whether a delete keeps what it takes in the app's trash (`appTrash`, TREE-23):
+/// on unless the settings in `config_dir` turn it off, as the app's defaults have it.
+pub fn app_trash(config_dir: &Path) -> bool {
+    settings_doc(config_dir)
+        .and_then(|doc| doc["settings"]["appTrash"].as_bool())
+        .unwrap_or(true)
+}
+
+/// The settings document in `config_dir`, when there is one that can be read.
+fn settings_doc(config_dir: &Path) -> Option<Value> {
+    let bytes = fs::read(config_dir.join(SETTINGS_FILE)).ok()?;
+    serde_json::from_slice::<Value>(&bytes).ok()
 }
 
 /// `recentVaults` and `lastVault` of a settings document: absolute paths, each

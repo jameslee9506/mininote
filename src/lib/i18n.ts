@@ -32,6 +32,13 @@ const en = {
   confirmDeleteFolder: "Delete “{name}” and everything in it?",
   confirmDeleteItems: "Delete these {count} items?",
   confirmDeletePermanently: "Couldn’t move “{name}” to the trash. Delete it permanently?",
+  confirmDeleteTrashed: "Delete “{name}” permanently?",
+  confirmEmptyTrash: "Delete everything in the trash permanently?",
+
+  trash: "Trash",
+  restore: "Restore",
+  deletePermanently: "Delete permanently",
+  emptyTrash: "Empty trash",
 
   errNameExists: "That name is already taken.",
   errNameInvalid: "That name can’t be used.",
@@ -87,6 +94,7 @@ const en = {
   attachmentSame: "Same folder as note",
   attachmentRoot: "Vault root",
   attachmentFolder: "Folder",
+  appTrashSetting: "Keep deleted files in the trash for 30 days",
   confirmDeleteSetting: "Confirm before deleting",
   terminalCommand: "“mininote” terminal command",
   terminalCommandInstall: `${productName} wants to install the “mininote” terminal command.`,
@@ -133,6 +141,7 @@ const en = {
   errTruncated: "This vault is very large; some files aren’t shown.",
   errTrash: "Couldn’t delete “{name}”.",
   errRestore: "Couldn’t restore “{name}”.",
+  errEmptyTrash: "Couldn’t empty the trash.",
   errMove: "Couldn’t move “{name}”.",
   errCopyFile: "Couldn’t copy “{name}”.",
   errRename: "Couldn’t rename “{name}”.",
@@ -201,6 +210,8 @@ const en = {
   ariaUpdateRestarting: "Restarting",
   ariaUpdateRestart: "Restart to finish updating to {version}",
   ariaRemoveVault: "Remove {name} from list",
+  ariaRestore: "Restore {name}",
+  ariaDeletePermanently: "Delete {name} permanently",
   removeFromRecent: "Remove from list",
   collapseAll: "Collapse all",
 } as const;

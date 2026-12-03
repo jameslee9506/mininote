@@ -8,7 +8,7 @@
 import { untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import type { ListResult, TreeNode, VaultChangedPayload, VaultInfo, VaultPath } from "../types";
+import type { ListResult, TrashItem, TreeNode, VaultChangedPayload, VaultInfo, VaultPath } from "../types";
 import { buildLinkIndex, resolveMarkdownHref, resolveWikiTarget, wikiLinkText, type LinkIndex } from "../markdown/resolve";
 import {
   binaryWrite,
@@ -22,6 +22,7 @@ import {
   pathRestore,
   pathReveal,
   pathTrash,
+  trashRestore,
   vaultClose,
   vaultFocus,
   vaultList,
@@ -170,6 +171,8 @@ class VaultStore {
   rows: TreeRow[] = $derived(flattenVisible(this.tree, this.expanded));
   /** Bumped when FileTree should scroll `selected` into view. */
   revealTick = $state(0);
+  /** Bumped when an entry may have gone into the app's trash or come out of it: the trash list reads it again (TREE-23). */
+  trashTick = $state(0);
 
   #subscribed = false;
   /** Serializes open/close so two vault switches never interleave. */
@@ -378,6 +381,14 @@ class VaultStore {
    */
   copyInto = (path: VaultPath, destDir: VaultPath): Promise<VaultPath | null> =>
     untrack(() => this.#copyInto(path, destDir));
+
+  /**
+   * Takes `item` out of the app's trash (TREE-23) to the path it had, or, where that is taken
+   * now, to a free name in the same folder ("name 1"…), with the folders it was in. Nothing is
+   * replaced. The entry is selected and revealed in the tree, and undo() puts it back in the
+   * trash. Returns its path; toasts and returns null on failure.
+   */
+  restoreTrashed = (item: TrashItem): Promise<VaultPath | null> => untrack(() => this.#restoreTrashed(item));
 
   /**
    * Deletes `path` (ARCHITECTURE §8.3): confirm (folders always, files only when
@@ -911,7 +922,8 @@ class VaultStore {
     if (this.#lostSelection === path) this.#lostSelection = null;
     if (this.renaming === path) this.renaming = null;
     try {
-      await pathTrash(path, info.epoch);
+      // Never the app's trash (TREE-23): a note that was never kept is no entry to list there.
+      await pathTrash(path, false, info.epoch);
     } catch (e) {
       if (this.info !== info) return false;
       if (isIpcError(e, "trash_failed")) return this.#remove(path, { record: false });
@@ -1158,6 +1170,50 @@ class VaultStore {
     return null;
   }
 
+  async #restoreTrashed(item: TrashItem): Promise<VaultPath | null> {
+    // Everything stays in `info`, the vault the restore started in (PLAT-08).
+    const info = this.info;
+    if (!info) return null;
+    const dir = dirname(item.path);
+    const name = basename(item.path);
+    const label = titleOf(nfc(name), item.kind === "dir" ? null : fileKindOf(name));
+    // Unsaved text of a note the listing does not show holds its name too, as for a copy.
+    const taken = this.#siblingKeys(dir);
+    const isTaken = (k: string): boolean => taken.has(k) || editor.unsavedAt(join(dir, k));
+    // A numbered name: "name 1.md" for a file, as a copy gets (TREE-19), "name 1" for a folder.
+    const numbered = (): VaultPath =>
+      join(dir, item.kind === "dir" ? uniqueName(nfc(name), "", isTaken) : copyName(name, isTaken));
+    // Its own name, spelled as it was (PLAT-06), while that is free.
+    let to = isTaken(key(name)) ? numbered() : item.path;
+    for (let attempt = 0; attempt < NAME_ATTEMPTS; attempt++) {
+      try {
+        await trashRestore(item.id, to, info.epoch);
+      } catch (e) {
+        if (this.info !== info) return null;
+        if (isIpcError(e, "exists")) {
+          taken.add(key(basename(to)));
+          to = numbered();
+          continue;
+        }
+        // "not_found": deleted for good meanwhile; the list shows what is left.
+        if (!isIpcError(e, "not_found")) console.error("vault: restore from the trash failed", e);
+        ui.notify(t("errRestore", { name: label }));
+        this.trashTick++;
+        return null;
+      }
+      this.trashTick++;
+      await this.#refresh();
+      if (this.info !== info) return null;
+      // PLAT-06: the name the listing reports, as after a rename.
+      const actual = this.findExisting(to) ?? to;
+      this.#steps.record({ do: "trash", path: actual });
+      this.revealInTree(actual);
+      return actual;
+    }
+    ui.notify(t("errRestore", { name: label }));
+    return null;
+  }
+
   /**
    * Rename or move: flush → freeze → IPC → re-point editor and tree state → refresh → adopt the stored name.
    * Everything stays in `info`, the vault the operation started in (PLAT-08): the IPC carries its epoch,
@@ -1280,8 +1336,9 @@ class VaultStore {
     let deleted = false;
     let ticket: number | null = null;
     try {
-      ticket = await pathTrash(path, info.epoch);
+      ticket = await pathTrash(path, settings.values.appTrash, info.epoch);
       deleted = true;
+      this.trashTick++;
     } catch (e) {
       if (this.info !== info) return null;
       if (isIpcError(e, "not_found")) deleted = true;
@@ -1408,6 +1465,7 @@ class VaultStore {
           return null;
         }
         if (this.info !== info) return null;
+        this.trashTick++;
         await this.#refresh();
         if (this.info !== info) return null;
         // PLAT-06: the names the listing reports, as after a rename.

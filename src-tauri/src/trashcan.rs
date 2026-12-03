@@ -1,6 +1,7 @@
 //! The system's trash: putting an entry in it, and bringing one back (TREE-08,
 //! TREE-21). `fs_ops` guards the vault's paths; this module only talks to the
-//! system.
+//! system. The app's own trash in the vault is `apptrash.rs` (TREE-23); the
+//! records here cover both.
 //!
 //! macOS says where a trashed entry went, and a rename brings it back from there.
 //! Windows and the freedesktop trash keep their own record of every entry, by its
@@ -13,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Entries remembered at most. The frontend's undo history is shorter (TREE-21).
 const RECORDS_CAP: usize = 128;
 
-/// An entry in the trash, as [`put`] left it.
+/// An entry in the trash, as [`put`] or the app's trash left it.
 #[derive(Debug, Clone)]
 pub struct Trashed {
     /// Where the entry was.
@@ -24,6 +25,21 @@ pub struct Trashed {
     /// Windows and the freedesktop trash know the entry by.
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub at: i64,
+    /// The id of its entry in the app's trash (`apptrash.rs`); `None` for the
+    /// system's.
+    pub kept: Option<String>,
+}
+
+impl Trashed {
+    /// The entry that was at `original`, now `id` in the app's trash.
+    pub fn kept(original: PathBuf, id: String) -> Self {
+        Self {
+            original,
+            location: None,
+            at: now_secs(),
+            kept: Some(id),
+        }
+    }
 }
 
 /// Why [`take_back`] brought nothing back.
@@ -86,6 +102,7 @@ pub fn put(abs: &Path) -> Result<Trashed, String> {
         original: abs.to_path_buf(),
         location,
         at,
+        kept: None,
     })
 }
 
@@ -236,6 +253,7 @@ mod tests {
             original: PathBuf::from(name),
             location: None,
             at: 0,
+            kept: None,
         }
     }
 

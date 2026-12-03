@@ -43,14 +43,17 @@
   // The sidebar (DESIGN §4, NAV-04): a header that doubles as the macOS window drag
   // region (the recent list's toggle, collapse all), the search field over the file tree
   // or, while the toggle is on, the notes changed last (NAV-10; the results take that
-  // list's place while a query is typed), and a footer with the vault menu (VAULT-05)
-  // and the settings gear.
+  // list's place while a query is typed), the trash row, which shows the app's trash there
+  // instead (TREE-23), and a footer with the vault menu (VAULT-05) and the settings gear.
+  import { untrack } from "svelte";
   import Icon from "./Icon.svelte";
   import FileTree from "./FileTree.svelte";
   import RecentList from "./RecentList.svelte";
   import SearchPanel from "./SearchPanel.svelte";
+  import TrashList from "./TrashList.svelte";
   import { forgetVault, leaveNewNote, newWindow, openFolderDialog, openVault } from "../appCommands";
   import { fresh } from "../state/newNote.svelte";
+  import { trash } from "../state/trash.svelte";
   import { vault } from "../state/vault.svelte";
   import { ui, type MenuEntry } from "../state/ui.svelte";
   import { t } from "../i18n";
@@ -58,6 +61,21 @@
   import { key, nfc } from "../utils/path";
 
   const vaultName = $derived(vault.info ? vault.info.name || vault.info.root : "");
+
+  // The trash row counts the entries (TREE-23): read again for each vault, and whenever one may
+  // have gone in or come out.
+  $effect(() => {
+    if (!settings.values.appTrash || !vault.info) return;
+    void vault.trashTick;
+    untrack(() => void trash.load());
+  });
+
+  function showTrashMenu(e: MouseEvent): void {
+    e.preventDefault();
+    ui.showMenu(e.clientX, e.clientY, [
+      { label: t("emptyTrash"), run: () => safely(trash.empty()), disabled: trash.items.length === 0 },
+    ]);
+  }
 
   function safely(p: Promise<unknown>): void {
     p.catch((err) => {
@@ -171,13 +189,25 @@
   <div class="body">
     <SearchPanel />
     {#if !ui.searching}
-      {#if ui.recentShown}
+      {#if ui.trashOpen}
+        <TrashList />
+      {:else if ui.recentShown}
         <RecentList />
       {:else}
         <FileTree />
       {/if}
     {/if}
   </div>
+
+  {#if settings.values.appTrash}
+    <div class="trash-row">
+      <button type="button" class="trash" aria-pressed={ui.trashOpen} onclick={ui.toggleTrash} oncontextmenu={showTrashMenu}>
+        <Icon name="trash" />
+        <span class="trash-name">{t("trash")}</span>
+        {#if trash.items.length > 0}<span class="count">{trash.items.length}</span>{/if}
+      </button>
+    </div>
+  {/if}
 
   <footer class="footer">
     <button type="button" class="vault" aria-haspopup="menu" onclick={toggleVaultMenu}>
@@ -247,6 +277,53 @@
     gap: 4px;
     height: var(--header-h);
     padding: 0 8px;
+  }
+
+  /* Right above the footer, made like its vault button: the app's trash (TREE-23). */
+  .trash-row {
+    flex: none;
+    padding: 4px 8px 0;
+  }
+
+  .trash {
+    display: flex;
+    align-items: center;
+    gap: var(--tree-icon-gap);
+    width: 100%;
+    height: 28px;
+    padding: 0 6px;
+    border-radius: var(--radius-s);
+    color: var(--c-text-muted);
+    font-size: var(--fs-ui-small);
+    text-align: left;
+    transition:
+      background-color var(--dur-fast),
+      color var(--dur-fast);
+  }
+
+  .trash:hover,
+  .trash:focus-visible {
+    background: var(--c-bg-hover);
+    color: var(--c-text);
+  }
+
+  /* While the trash stands where the tree does: as the selected row of a list. */
+  .trash[aria-pressed="true"] {
+    background: var(--c-bg-active);
+    color: var(--c-text);
+  }
+
+  .trash-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .count {
+    flex: none;
+    font-variant-numeric: tabular-nums;
   }
 
   /* The bound notebook of the vault menu's recent vaults, then the name. */

@@ -20,6 +20,7 @@ use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Manager, WebviewWindow};
 use unicode_normalization::UnicodeNormalization;
 
+use crate::apptrash::{self, TrashItem};
 use crate::error::{AppError, AppResult, ErrorKind};
 use crate::trashcan::{self, RestoreError, Trashed};
 use crate::vault::{self, blocking, VaultState};
@@ -188,7 +189,10 @@ pub fn mtime_ms(meta: &Metadata) -> f64 {
 /// but no save keeps it there ([`copy_creation_time`]), so the inline title shows
 /// the date on macOS and Windows only (EDIT-15).
 fn created_ms(meta: &Metadata) -> Option<f64> {
-    meta.created().ok().map(system_time_ms).filter(|&ms| ms > 0.0)
+    meta.created()
+        .ok()
+        .map(system_time_ms)
+        .filter(|&ms| ms > 0.0)
 }
 
 fn same_mtime(a: f64, b: f64) -> bool {
@@ -1036,7 +1040,7 @@ fn ensure_parent_dirs(root: &Path, abs: &Path) -> AppResult<()> {
 
 /// fsyncs a folder so a rename or create in it survives power loss (Linux and BSD;
 /// macOS `sync_all` already issues a full flush).
-fn sync_dir(dir: &Path) {
+pub(crate) fn sync_dir(dir: &Path) {
     #[cfg(all(unix, not(target_os = "macos")))]
     if let Ok(handle) = File::open(dir) {
         let _ = handle.sync_all();
@@ -1056,7 +1060,7 @@ pub fn rename_retry(from: &Path, to: &Path) -> io::Result<()> {
 /// included, and stops with its error (nothing moved) as soon as it fails: the
 /// checks a rename was decided on still hold when it happens, not only before
 /// the slow work that precedes it. I/O errors go through `io_err`.
-fn rename_guarded<E>(
+pub(crate) fn rename_guarded<E>(
     from: &Path,
     to: &Path,
     guard: &dyn Fn() -> Result<(), E>,
@@ -1850,13 +1854,23 @@ fn case_rename_temp(from: &Path) -> io::Result<PathBuf> {
 
 // ---------------------------------------------------------------- trash, delete, exists, reveal
 
-/// `path_trash` (scoped): moves to the OS trash; `trash_failed` when unsupported.
-/// Returns the ticket `path_restore` brings the entry back with (TREE-21).
+/// `path_trash` (scoped): moves the entry to the app's trash (`app`, TREE-23) or
+/// to the system's; `trash_failed` when neither takes it. Returns the ticket
+/// `path_restore` brings the entry back with (TREE-21).
 #[tauri::command]
-pub async fn path_trash(window: WebviewWindow, epoch: u64, path: String) -> AppResult<u64> {
+pub async fn path_trash(
+    window: WebviewWindow,
+    epoch: u64,
+    path: String,
+    app: bool,
+) -> AppResult<u64> {
     blocking(&window, move |state| {
         let root = state.check(epoch)?;
-        let trashed = trash_entry(&root, &path)?;
+        let trashed = if app {
+            keep_entry(&root, &path)?
+        } else {
+            trash_entry(&root, &path)?
+        };
         Ok(state.trashed().insert(path, trashed))
     })
     .await
@@ -1865,12 +1879,32 @@ pub async fn path_trash(window: WebviewWindow, epoch: u64, path: String) -> AppR
 /// Moves the entry `rel` to the OS trash (`path_trash`): a link itself, never its
 /// file.
 pub fn trash_entry(root: &Path, rel: &str) -> AppResult<Trashed> {
+    let abs = trashable(root, rel)?;
+    trashcan::put(&abs).map_err(|e| AppError::new(ErrorKind::TrashFailed, format!("{rel}: {e}")))
+}
+
+/// Moves the entry `rel` to the app's trash in the vault (TREE-23), or to the OS
+/// trash where that cannot take it: another volume mounted in the vault, a vault
+/// folder that cannot be written.
+pub fn keep_entry(root: &Path, rel: &str) -> AppResult<Trashed> {
+    let abs = trashable(root, rel)?;
+    match apptrash::put(root, rel, &abs) {
+        Ok(id) => Ok(Trashed::kept(abs, id)),
+        Err(e) => {
+            log::warn!("app trash, {rel}: {e}");
+            trash_entry(root, rel)
+        }
+    }
+}
+
+/// The entry `rel` a delete takes away: never the root, and one that is there.
+fn trashable(root: &Path, rel: &str) -> AppResult<PathBuf> {
     if rel.is_empty() {
         return Err(invalid("the vault folder cannot be deleted"));
     }
     let abs = vault::resolve(root, rel)?;
     lstat(&abs, rel)?;
-    trashcan::put(&abs).map_err(|e| AppError::new(ErrorKind::TrashFailed, format!("{rel}: {e}")))
+    Ok(abs)
 }
 
 /// `path_restore` (scoped): brings the entry of `ticket` back from the trash to
@@ -1884,23 +1918,89 @@ pub async fn path_restore(window: WebviewWindow, epoch: u64, ticket: u64) -> App
             .trashed()
             .get(ticket)
             .ok_or_else(|| not_found("the trashed entry"))?;
-        restore_entry(state, &root, &rel, &trashed)?;
+        let abs = vault::resolve(&root, &rel)?;
+        // A ticket names an entry of the vault it was given out in.
+        if abs != trashed.original {
+            return Err(not_found(&rel));
+        }
+        put_back(state, &root, &rel, &abs, |free| match &trashed.kept {
+            Some(id) => apptrash::take_out(&root, id, &abs, free),
+            None => trashcan::take_back(&trashed, &abs, free),
+        })?;
         state.trashed().remove(ticket);
         Ok(())
     })
     .await
 }
 
-/// Brings `trashed`, the entry that was at `rel`, back to that path
-/// (`path_restore`), with the folders it was in when they are gone too.
-fn restore_entry(state: &VaultState, root: &Path, rel: &str, trashed: &Trashed) -> AppResult<()> {
-    let abs = vault::resolve(root, rel)?;
-    // A ticket names an entry of the vault it was given out in.
-    if abs != trashed.original {
-        return Err(not_found(rel));
-    }
+/// `trash_list` (scoped): the entries of the app's trash, the newest first
+/// (TREE-23). What is past its 30 days goes for good first.
+#[tauri::command]
+pub async fn trash_list(window: WebviewWindow, epoch: u64) -> AppResult<Vec<TrashItem>> {
+    blocking(&window, move |state| {
+        let root = state.check(epoch)?;
+        apptrash::list(&root).map_err(|e| AppError::from_io(e, "list the trash"))
+    })
+    .await
+}
+
+/// `trash_restore` (scoped): takes the entry `id` out of the app's trash to the
+/// vault path `path`, the one it had or a free one the frontend chose, with the
+/// folders it was in (TREE-23). `exists` when the path is taken, `not_found` when
+/// the entry is no longer in the trash.
+#[tauri::command]
+pub async fn trash_restore(
+    window: WebviewWindow,
+    epoch: u64,
+    id: String,
+    path: String,
+) -> AppResult<()> {
+    blocking(&window, move |state| {
+        let root = state.check(epoch)?;
+        if path.is_empty() {
+            return Err(invalid("the vault folder cannot be restored"));
+        }
+        let abs = vault::resolve(&root, &path)?;
+        if apptrash::touches(&root, &abs) {
+            return Err(invalid("an entry of the vault cannot go there"));
+        }
+        put_back(state, &root, &path, &abs, |free| {
+            apptrash::take_out(&root, &id, &abs, free)
+        })
+    })
+    .await
+}
+
+/// `trash_delete` (scoped): deletes the entries `ids` of the app's trash for
+/// good (TREE-23). An entry that is gone already is no failure; the first
+/// failure is reported once the others are done.
+#[tauri::command]
+pub async fn trash_delete(window: WebviewWindow, epoch: u64, ids: Vec<String>) -> AppResult<()> {
+    blocking(&window, move |state| {
+        let root = state.check(epoch)?;
+        let mut failed = None;
+        for id in &ids {
+            if let Err(e) = apptrash::delete(&root, id) {
+                failed.get_or_insert(AppError::from_io(e, "delete from the trash"));
+            }
+        }
+        failed.map_or(Ok(()), Err)
+    })
+    .await
+}
+
+/// Brings an entry back to `abs`, the vault path `rel`, where it was or a free
+/// place, with the folders it was in when they are gone too. `take` moves it
+/// there, asking `free` right before it does: nothing is ever replaced.
+fn put_back(
+    state: &VaultState,
+    root: &Path,
+    rel: &str,
+    abs: &Path,
+    take: impl FnOnce(&dyn Fn() -> bool) -> Result<(), RestoreError>,
+) -> AppResult<()> {
     let free = || {
-        fs::symlink_metadata(&abs).is_err_and(|e| {
+        fs::symlink_metadata(abs).is_err_and(|e| {
             matches!(
                 e.kind(),
                 io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
@@ -1911,8 +2011,8 @@ fn restore_entry(state: &VaultState, root: &Path, rel: &str, trashed: &Trashed) 
     if !free() {
         return Err(taken());
     }
-    ensure_parent_dirs(root, &abs)?;
-    trashcan::take_back(trashed, &abs, &free).map_err(|e| match e {
+    ensure_parent_dirs(root, abs)?;
+    take(&free).map_err(|e| match e {
         RestoreError::Gone => not_found(rel),
         RestoreError::Taken => taken(),
         RestoreError::Other(message) => {
@@ -1924,7 +2024,7 @@ fn restore_entry(state: &VaultState, root: &Path, rel: &str, trashed: &Trashed) 
     }
     // An older record of this path (the source of a rename) is not about the
     // entry that is there again.
-    state.registry().remove(&abs);
+    state.registry().remove(abs);
     Ok(())
 }
 
