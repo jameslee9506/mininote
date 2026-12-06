@@ -173,6 +173,7 @@ const en = {
   ariaEditingView: "Editing view",
   ariaReadOnly: "Read-only",
   ariaCopyText: "Copy text",
+  ariaCopyCode: "Copy code",
   ariaCopied: "Copied",
   ariaHistory: "File history",
   ariaHistoryList: "Commits",

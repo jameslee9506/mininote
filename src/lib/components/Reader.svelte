@@ -28,6 +28,7 @@
    * editor reveals (search hit, heading link) scrolls into view here too (NAV-05).
    */
   import { openUrl } from "@tauri-apps/plugin-opener";
+  import { mount, unmount, untrack } from "svelte";
   import { t } from "../i18n";
   import { anchorKey, BROKEN_IMAGE_SRC, renderMarkdown } from "../markdown/render";
   import { isExternalHref, resolveMarkdownHref, resolveWikiTarget } from "../markdown/resolve";
@@ -36,6 +37,7 @@
   import type { VaultPath } from "../types";
   import { decodeLinkPath } from "../utils/path";
   import { isComposing } from "../utils/platform";
+  import CodeCopy from "./CodeCopy.svelte";
 
   interface Props {
     /** Markdown source to render. */
@@ -97,6 +99,23 @@
     const box = article.querySelector(`.task-box[data-line="${focusedTaskLine}"]`);
     focusedTaskLine = null;
     if (box instanceof HTMLElement && document.activeElement !== box) box.focus({ preventScroll: true });
+  });
+
+  // READ-06: every code block gets its copy icon once the new HTML is in place. The
+  // frontmatter is no code block. A re-render replaces the blocks, and their icons go too.
+  $effect(() => {
+    void html;
+    const root = article;
+    if (!root) return;
+    const icons = untrack(() =>
+      Array.from(root.querySelectorAll("pre:not(.frontmatter)"), (pre) => {
+        const code = pre.querySelector(":scope > code");
+        return code instanceof HTMLElement ? mount(CodeCopy, { target: pre, props: { code } }) : null;
+      }),
+    );
+    return () => {
+      for (const icon of icons) if (icon !== null) void unmount(icon);
+    };
   });
 
   // NAV-05: a search hit or a heading link that opens a note while reading scrolls
@@ -249,6 +268,8 @@
       toggleTask(box);
       return;
     }
+    // A code block's copy icon copies, and nothing else: not a link around the block.
+    if (e.target.closest(".code-copy")) return;
     const link = e.target.closest("a, area");
     if (!link || !article.contains(link)) return;
     e.preventDefault();
